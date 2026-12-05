@@ -1,68 +1,34 @@
+import os
 import time
-from pathlib import Path
+
 import joblib
 import pandas as pd
 
-from prepration import load_data
-
-STREAM_PATH = Path(__file__).resolve().parent / "live_streamed.csv"
-MODEL_PATH = Path(__file__).resolve().parent / "ridge_model.pkl"
+STREAM_FILE = "live_streamed.csv"
+MODEL_FILE = "ridge_model.pkl"
 META_COLS = ["subject_id", "activity_id", "activity", "dataset_split"]
-POLL_INTERVAL = 0.5
+TOTAL_ROWS = 2947  # number of test rows in the dataset
 
+model = joblib.load(MODEL_FILE)
+seen = 0      # rows we've already predicted
+correct = 0   # how many we got right
 
-def run_live_predictions(
-    stream_path: Path = STREAM_PATH,
-    model_path: Path = MODEL_PATH,
-    poll_interval: float = POLL_INTERVAL,
-) -> None:
-    model = joblib.load(model_path)
-    df_all = load_data()
-    expected_total = len(df_all[df_all["dataset_split"] == "test"])
+print("Waiting for stream...")
 
-    seen_rows = 0
-    correct_count = 0
+while seen < TOTAL_ROWS:
+    if os.path.exists(STREAM_FILE) and os.path.getsize(STREAM_FILE) > 0:
+        new_rows = pd.read_csv(STREAM_FILE).iloc[seen:]   # only the unseen rows
 
-    print("Waiting for live_streamed.csv updates...")
+        if len(new_rows) > 0:
+            preds = model.predict(new_rows.drop(columns=META_COLS))
 
-    while True:
-        if stream_path.exists() and stream_path.stat().st_size > 0:
-            live_df = pd.read_csv(stream_path)
-            current_rows = len(live_df)
+            for pred, actual in zip(preds, new_rows["activity"]):
+                seen += 1
+                correct += (pred == actual)
+                status = "OK" if pred == actual else "MISS"
+                print(f"[{seen}/{TOTAL_ROWS}] Pred: {pred} | Actual: {actual} "
+                      f"({status}) | Acc: {correct / seen:.1%}")
 
-            if current_rows > seen_rows:
-                new_rows = live_df.iloc[seen_rows:current_rows]
-                X_new = new_rows.drop(columns=META_COLS, errors="ignore")
-                preds = model.predict(X_new)
+    time.sleep(0.5)
 
-                has_actual = "activity" in new_rows.columns
-                actuals = new_rows["activity"].tolist() if has_actual else [None] * len(preds)
-
-                for idx, (pred, actual) in enumerate(zip(preds, actuals), start=seen_rows + 1):
-                    if actual is not None:
-                        is_match = pred == actual
-                        if is_match:
-                            correct_count += 1
-                        acc_so_far = (correct_count / idx) * 100
-                        status = "OK" if is_match else "MISS"
-                        print(
-                            f"[{idx}/{expected_total}] Pred: {pred} | Actual: {actual} "
-                            f"({status}) | Running Acc: {acc_so_far:.2f}%"
-                        )
-                    else:
-                        print(f"[{idx}/{expected_total}] Pred: {pred}")
-
-                seen_rows = current_rows
-
-            if seen_rows >= expected_total and expected_total > 0:
-                print("Finished processing all streamed rows.")
-                break
-
-        time.sleep(poll_interval)
-
-
-if __name__ == "__main__":
-    try:
-        run_live_predictions()
-    except KeyboardInterrupt:
-        print("Live prediction stopped.")
+print("Done.")
