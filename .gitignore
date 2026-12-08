@@ -1,2 +1,8 @@
-phase2/live_streamed.csv
+# Logistic Regression Model
+live_streamed.csv
+ridge_model.pkl
 __pycache__/
+
+# Linear Regression Model
+Salary_dataset.csv
+Linear_Model.ipynb
